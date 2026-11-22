@@ -1,0 +1,16 @@
+# Python
+backend/.venv/
+__pycache__/
+*.pyc
+
+# Secrets and local data (never commit these)
+.env
+*.db
+*.sqlite3
+
+# Safety net for Node
+node_modules/
+dist/
+
+# Windows
+Thumbs.db
