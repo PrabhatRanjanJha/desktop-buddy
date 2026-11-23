@@ -9,6 +9,7 @@ declare global {
       focus: () => void
       getState: () => Promise<'inactive' | 'active' | null>
       onState: (callback: (state: 'inactive' | 'active') => void) => () => void
+      getBackendInfo: () => Promise<{ url: string; token: string } | null>
     }
   }
 }

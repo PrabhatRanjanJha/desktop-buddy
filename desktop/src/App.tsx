@@ -67,12 +67,17 @@ export default function App() {
   const power = usePetState()
   const active = power === 'active'
   const [chatOpen, setChatOpen] = useState(false)
-  const { messages, send } = useChat()
+  const { messages, send, status } = useChat()
 
   return (
     <div className="pet-root">
       {chatOpen && (
-        <ChatPanel messages={messages} onSend={send} onClose={() => setChatOpen(false)} />
+        <ChatPanel
+          messages={messages}
+          status={status}
+          onSend={send}
+          onClose={() => setChatOpen(false)}
+        />
       )}
 
       <div className="pet-stage">

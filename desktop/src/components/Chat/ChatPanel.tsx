@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../hooks/useChat'
 import { setHover } from '../../lib/interactive'
+import type { ConnectionStatus } from '../../services/websocket'
+
+const STATUS_LABEL: Record<ConnectionStatus, string> = {
+  connecting: 'Connecting...',
+  connected: 'Connected',
+  disconnected: 'Offline',
+}
 
 type Props = {
   messages: ChatMessage[]
+  status: ConnectionStatus
   onSend: (text: string) => void
   onClose: () => void
 }
 
-export default function ChatPanel({ messages, onSend, onClose }: Props) {
+export default function ChatPanel({ messages, status, onSend, onClose }: Props) {
   const [draft, setDraft] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -40,6 +48,7 @@ export default function ChatPanel({ messages, onSend, onClose }: Props) {
     >
       <div className="chat-header">
         <span>Buddy</span>
+        <span className={`chat-status chat-status-${status}`}>{STATUS_LABEL[status]}</span>
         <button className="chat-close" onClick={onClose} aria-label="Close chat">
           ×
         </button>

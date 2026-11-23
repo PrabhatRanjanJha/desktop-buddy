@@ -139,3 +139,31 @@ html, body, #root {
   font-weight: 600;
   cursor: pointer;
 }
+
+.chat-status {
+  font-weight: 400;
+  font-size: 11px;
+}
+
+.chat-status::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: #e0b341;
+}
+
+.chat-status-connected::before {
+  background: #3ddc84;
+}
+
+.chat-status-disconnected::before {
+  background: #e5484d;
+}
+
+.chat-msg-pet {
+  align-self: flex-start;
+  background: rgba(255, 138, 61, 0.22);
+}
