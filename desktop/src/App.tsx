@@ -1,30 +1,47 @@
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import type { ThreeEvent } from '@react-three/fiber'
 import type { Mesh } from 'three'
 import { usePetState } from './hooks/usePetState'
+import { useChat } from './hooks/useChat'
+import { setHover } from './lib/interactive'
+import ChatPanel from './components/Chat/ChatPanel'
 
-function PlaceholderPet({ active }: { active: boolean }) {
+const CLICK_MAX_MOVE_PX = 5
+const CLICK_MAX_MS = 400
+
+function PlaceholderPet({ active, onClick }: { active: boolean; onClick: () => void }) {
   const ref = useRef<Mesh>(null)
 
   useFrame((_, delta) => {
-    // Sleepy slow spin when inactive, lively when active.
     if (ref.current) ref.current.rotation.y += delta * (active ? 1 : 0.25)
   })
 
   const startDrag = (e: ThreeEvent<PointerEvent>) => {
     if (e.nativeEvent.button !== 0) return
+    const startX = e.nativeEvent.screenX
+    const startY = e.nativeEvent.screenY
+    const startTime = performance.now()
+
     window.pet?.dragStart()
 
-    const end = () => {
+    const cleanup = () => {
       window.pet?.dragEnd()
-      window.removeEventListener('pointerup', end)
-      window.removeEventListener('pointercancel', end)
-      window.removeEventListener('blur', end)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', cleanup)
+      window.removeEventListener('blur', cleanup)
     }
-    window.addEventListener('pointerup', end)
-    window.addEventListener('pointercancel', end)
-    window.addEventListener('blur', end)
+
+    const onUp = (ev: PointerEvent) => {
+      const moved = Math.hypot(ev.screenX - startX, ev.screenY - startY)
+      const quick = performance.now() - startTime < CLICK_MAX_MS
+      cleanup()
+      if (moved < CLICK_MAX_MOVE_PX && quick) onClick()
+    }
+
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', cleanup)
+    window.addEventListener('blur', cleanup)
   }
 
   return (
@@ -32,11 +49,11 @@ function PlaceholderPet({ active }: { active: boolean }) {
       ref={ref}
       onPointerOver={() => {
         document.body.style.cursor = 'grab'
-        window.pet?.setInteractive(true)
+        setHover('pet', true)
       }}
       onPointerOut={() => {
         document.body.style.cursor = 'default'
-        window.pet?.setInteractive(false)
+        setHover('pet', false)
       }}
       onPointerDown={startDrag}
     >
@@ -49,18 +66,26 @@ function PlaceholderPet({ active }: { active: boolean }) {
 export default function App() {
   const power = usePetState()
   const active = power === 'active'
+  const [chatOpen, setChatOpen] = useState(false)
+  const { messages, send } = useChat()
 
   return (
     <div className="pet-root">
-      <div className={`status ${active ? 'status-active' : ''}`}>
-        <span className="status-dot" />
-        {active ? 'Active' : 'Inactive'}
+      {chatOpen && (
+        <ChatPanel messages={messages} onSend={send} onClose={() => setChatOpen(false)} />
+      )}
+
+      <div className="pet-stage">
+        <div className={`status ${active ? 'status-active' : ''}`}>
+          <span className="status-dot" />
+          {active ? 'Active' : 'Inactive'}
+        </div>
+        <Canvas camera={{ position: [0, 0, 4], fov: 45 }}>
+          <ambientLight intensity={0.8} />
+          <directionalLight position={[3, 4, 5]} intensity={1.5} />
+          <PlaceholderPet active={active} onClick={() => setChatOpen((o) => !o)} />
+        </Canvas>
       </div>
-      <Canvas camera={{ position: [0, 0, 4], fov: 45 }}>
-        <ambientLight intensity={0.8} />
-        <directionalLight position={[3, 4, 5]} intensity={1.5} />
-        <PlaceholderPet active={active} />
-      </Canvas>
     </div>
   )
 }

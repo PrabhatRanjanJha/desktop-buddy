@@ -9,8 +9,17 @@ html, body, #root {
 .pet-root {
   width: 100%;
   height: 100%;
-  outline: 2px dashed rgba(255, 0, 0, 0.5);
-  outline-offset: -2px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end; /* pet sits at the bottom, chat grows upward */
+  align-items: center;
+}
+
+.pet-stage {
+  position: relative;
+  width: 320px;
+  height: 300px;
+  flex-shrink: 0;
 }
 
 .status {
@@ -26,7 +35,7 @@ html, body, #root {
   font: 12px system-ui, sans-serif;
   color: #fff;
   background: rgba(30, 30, 30, 0.7);
-  pointer-events: none; /* never block the pet underneath */
+  pointer-events: none;
 }
 
 .status-dot {
@@ -38,4 +47,95 @@ html, body, #root {
 
 .status-active .status-dot {
   background: #3ddc84;
+}
+
+/* ---------- Chat ---------- */
+
+.chat {
+  width: 340px;
+  height: 250px;
+  margin-bottom: 4px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: rgba(24, 24, 32, 0.92);
+  color: #f2f2f2;
+  font: 13px system-ui, sans-serif;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+
+.chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  font-weight: 600;
+  background: rgba(255, 138, 61, 0.18);
+}
+
+.chat-close {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chat-msg {
+  max-width: 85%;
+  padding: 6px 10px;
+  border-radius: 10px;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.chat-msg-user {
+  align-self: flex-end;
+  background: #ff8a3d;
+  color: #1a1a1a;
+}
+
+.chat-msg-system {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.chat-input-row {
+  display: flex;
+  gap: 6px;
+  padding: 8px;
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.chat-input-row input {
+  flex: 1;
+  border: none;
+  outline: none;
+  border-radius: 8px;
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font: inherit;
+}
+
+.chat-input-row button {
+  border: none;
+  border-radius: 8px;
+  padding: 0 12px;
+  background: #ff8a3d;
+  color: #1a1a1a;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }

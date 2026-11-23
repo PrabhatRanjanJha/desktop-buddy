@@ -87,8 +87,8 @@ import {
   
   function createPetWindow() {
     const { workArea } = screen.getPrimaryDisplay()
-    const width = 320
-    const height = 360
+    const width = 360
+    const height = 620
   
     petWindow = new BrowserWindow({
       width,
@@ -174,6 +174,10 @@ import {
   
   ipcMain.on('pet:drag-end', (event) => {
     if (isFromPetWindow(event)) stopDrag()
+  })
+
+  ipcMain.on('pet:focus', (event) => {
+    if (isFromPetWindow(event)) petWindow.focus()
   })
   
   ipcMain.handle('pet:get-state', (event) => {
