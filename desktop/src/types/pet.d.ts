@@ -1,11 +1,13 @@
 export {}
 
 declare global {
-    interface Window {
-        pet?: {
-            setInteractive: (value: boolean) => void
-            dragStart: ()=>void
-            dragEnd: ()=>void
-        }
+  interface Window {
+    pet?: {
+      setInteractive: (value: boolean) => void
+      dragStart: () => void
+      dragEnd: () => void
+      getState: () => Promise<'inactive' | 'active' | null>
+      onState: (callback: (state: 'inactive' | 'active') => void) => () => void
     }
+  }
 }

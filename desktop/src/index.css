@@ -12,3 +12,30 @@ html, body, #root {
   outline: 2px dashed rgba(255, 0, 0, 0.5);
   outline-offset: -2px;
 }
+
+.status {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font: 12px system-ui, sans-serif;
+  color: #fff;
+  background: rgba(30, 30, 30, 0.7);
+  pointer-events: none; /* never block the pet underneath */
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #8a8a8a;
+}
+
+.status-active .status-dot {
+  background: #3ddc84;
+}
