@@ -1,8 +1,4 @@
-"""Every message that can cross the WebSocket, defined once with Pydantic.
-
-Pydantic validates incoming JSON for us: a missing field, a wrong type or an
-unknown message type is rejected before any of our logic runs.
-"""
+"""Every message that can cross the WebSocket, defined once with Pydantic."""
 from typing import Annotated, Literal, Union
 
 from pydantic import BaseModel, Field, TypeAdapter
@@ -16,11 +12,15 @@ class AuthMessage(BaseModel):
 
 class ChatMessage(BaseModel):
     type: Literal["chat"]
+    id: str = Field(min_length=1, max_length=64)  # lets the client match replies to requests
     text: str = Field(min_length=1, max_length=4000)
 
 
-# "discriminator" means: look at the `type` field to pick the right model.
-ClientMessage = Annotated[Union[AuthMessage, ChatMessage], Field(discriminator="type")]
+class CancelMessage(BaseModel):
+    type: Literal["cancel"]
+
+
+ClientMessage = Annotated[Union[AuthMessage, ChatMessage, CancelMessage], Field(discriminator="type")]
 client_message_adapter = TypeAdapter(ClientMessage)
 
 
@@ -30,11 +30,18 @@ class ReadyMessage(BaseModel):
     version: str
 
 
-class ChatReply(BaseModel):
-    type: Literal["chat_reply"] = "chat_reply"
+class ChatChunk(BaseModel):
+    type: Literal["chat_chunk"] = "chat_chunk"
+    id: str
     text: str
+
+
+class ChatDone(BaseModel):
+    type: Literal["chat_done"] = "chat_done"
+    id: str
 
 
 class ErrorMessage(BaseModel):
     type: Literal["error"] = "error"
     message: str
+    id: str | None = None

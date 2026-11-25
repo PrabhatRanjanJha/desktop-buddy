@@ -67,7 +67,7 @@ export default function App() {
   const power = usePetState()
   const active = power === 'active'
   const [chatOpen, setChatOpen] = useState(false)
-  const { messages, send, status } = useChat()
+  const { messages, send, stop, busy, status } = useChat()
 
   return (
     <div className="pet-root">
@@ -75,7 +75,9 @@ export default function App() {
         <ChatPanel
           messages={messages}
           status={status}
+          busy={busy}
           onSend={send}
+          onStop={stop}
           onClose={() => setChatOpen(false)}
         />
       )}

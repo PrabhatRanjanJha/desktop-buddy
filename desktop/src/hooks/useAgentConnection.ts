@@ -2,14 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { BackendClient } from '../services/websocket'
 import type { ConnectionStatus, ServerMessage } from '../services/websocket'
 
-export function useAgentConnection(onMessage: (message: ServerMessage) => void) {
+export function useAgentConnection(
+  onMessage: (message: ServerMessage) => void,
+  onStatus: (status: ConnectionStatus) => void,
+) {
   const [status, setStatus] = useState<ConnectionStatus>('connecting')
   const clientRef = useRef<BackendClient | null>(null)
 
-  // Always call the latest onMessage without reconnecting when it changes.
+  // Always call the latest callbacks without reconnecting when they change.
   const onMessageRef = useRef(onMessage)
+  const onStatusRef = useRef(onStatus)
   useEffect(() => {
     onMessageRef.current = onMessage
+    onStatusRef.current = onStatus
   })
 
   useEffect(() => {
@@ -23,7 +28,10 @@ export function useAgentConnection(onMessage: (message: ServerMessage) => void) 
         return
       }
       client = new BackendClient(info, {
-        onStatus: setStatus,
+        onStatus: (s) => {
+          setStatus(s)
+          onStatusRef.current(s)
+        },
         onMessage: (m) => onMessageRef.current(m),
       })
       clientRef.current = client
@@ -38,9 +46,10 @@ export function useAgentConnection(onMessage: (message: ServerMessage) => void) 
   }, [])
 
   const sendChat = useCallback(
-    (text: string) => clientRef.current?.send({ type: 'chat', text }) ?? false,
+    (id: string, text: string) => clientRef.current?.send({ type: 'chat', id, text }) ?? false,
     [],
   )
+  const sendCancel = useCallback(() => clientRef.current?.send({ type: 'cancel' }) ?? false, [])
 
-  return { status, sendChat }
+  return { status, sendChat, sendCancel }
 }

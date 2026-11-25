@@ -2,8 +2,9 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'
 
 export type ServerMessage =
   | { type: 'ready'; version: string }
-  | { type: 'chat_reply'; text: string }
-  | { type: 'error'; message: string }
+  | { type: 'chat_chunk'; id: string; text: string }
+  | { type: 'chat_done'; id: string }
+  | { type: 'error'; message: string; id?: string | null }
 
 type BackendInfo = { url: string; token: string }
 
@@ -34,11 +35,10 @@ export class BackendClient {
     this.stopped = true
     window.clearTimeout(this.retryTimer)
     const ws = this.ws
-    this.ws = null // so the old socket's onclose knows it is stale
+    this.ws = null
     ws?.close()
   }
 
-  // Returns false if the message could not be sent (not connected).
   send(message: object): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false
     this.ws.send(JSON.stringify(message))
@@ -51,7 +51,6 @@ export class BackendClient {
     this.ws = ws
 
     ws.onopen = () => {
-      // Authenticate immediately. We are NOT "connected" until the server says ready.
       ws.send(JSON.stringify({ type: 'auth', token: this.info.token }))
     }
 
@@ -70,7 +69,7 @@ export class BackendClient {
     }
 
     ws.onclose = () => {
-      if (this.ws !== ws) return // stale socket from before stop()/reconnect
+      if (this.ws !== ws) return
       this.ws = null
       this.handlers.onStatus('disconnected')
       this.scheduleRetry()
@@ -79,7 +78,6 @@ export class BackendClient {
 
   private scheduleRetry() {
     if (this.stopped) return
-    // Exponential backoff: 0.5s, 1s, 2s, 4s, then every 5s.
     const delay = Math.min(500 * 2 ** this.attempt, 5000)
     this.attempt += 1
     this.retryTimer = window.setTimeout(() => this.connect(), delay)

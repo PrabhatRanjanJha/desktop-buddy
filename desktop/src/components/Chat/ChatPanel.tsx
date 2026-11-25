@@ -12,21 +12,22 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
 type Props = {
   messages: ChatMessage[]
   status: ConnectionStatus
+  busy: boolean
   onSend: (text: string) => void
+  onStop: () => void
   onClose: () => void
 }
 
-export default function ChatPanel({ messages, status, onSend, onClose }: Props) {
+export default function ChatPanel({ messages, status, busy, onSend, onStop, onClose }: Props) {
   const [draft, setDraft] = useState('')
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    window.pet?.focus() // make the OS window take keyboard focus
+    window.pet?.focus()
     const t = window.setTimeout(() => inputRef.current?.focus(), 50)
     return () => {
       window.clearTimeout(t)
-      // The panel can vanish while hovered, and then no mouseleave ever fires.
       setHover('chat', false)
     }
   }, [])
@@ -36,6 +37,7 @@ export default function ChatPanel({ messages, status, onSend, onClose }: Props) 
   }, [messages])
 
   const submit = () => {
+    if (busy || !draft.trim()) return // keep the draft while a reply is streaming
     onSend(draft)
     setDraft('')
   }
@@ -57,7 +59,7 @@ export default function ChatPanel({ messages, status, onSend, onClose }: Props) 
       <div className="chat-messages">
         {messages.map((m) => (
           <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
-            {m.text}
+            {m.text || '...'}
           </div>
         ))}
         <div ref={endRef} />
@@ -74,7 +76,13 @@ export default function ChatPanel({ messages, status, onSend, onClose }: Props) 
             if (e.key === 'Escape') onClose()
           }}
         />
-        <button onClick={submit}>Send</button>
+        {busy ? (
+          <button className="chat-stop" onClick={onStop}>
+            Stop
+          </button>
+        ) : (
+          <button onClick={submit}>Send</button>
+        )}
       </div>
     </div>
   )
