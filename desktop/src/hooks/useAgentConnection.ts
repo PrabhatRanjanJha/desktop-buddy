@@ -50,6 +50,11 @@ export function useAgentConnection(
     [],
   )
   const sendCancel = useCallback(() => clientRef.current?.send({ type: 'cancel' }) ?? false, [])
+  const sendApproval = useCallback(
+    (callId: string, approved: boolean) =>
+      clientRef.current?.send({ type: 'approval_response', call_id: callId, approved }) ?? false,
+    [],
+  )
 
-  return { status, sendChat, sendCancel }
+  return { status, sendChat, sendCancel, sendApproval }
 }

@@ -4,9 +4,19 @@ import type { ConnectionStatus, ServerMessage } from '../services/websocket'
 
 export type ChatMessage = {
   id: number
-  role: 'user' | 'pet' | 'system'
+  role: 'user' | 'pet' | 'system' | 'tool'
   text: string
+  toolStatus?: 'SUCCEEDED' | 'NOT_VERIFIED' | 'FAILED' | 'DENIED' | 'INVALID'
 }
+
+export type ApprovalRequest = {
+  callId: string
+  tool: string
+  description: string
+  expiresAt: number
+}
+
+export type AgentState = 'IDLE' | 'THINKING' | 'EXECUTING' | 'WAITING_APPROVAL' | 'ERROR'
 
 type ActiveRequest = { requestId: string; petMessageId: number }
 
@@ -22,10 +32,13 @@ export function useChat() {
   const nextMessageId = useRef(1)
   const nextRequestId = useRef(1)
   const active = useRef<ActiveRequest | null>(null)
+  const [approval, setApproval] = useState<ApprovalRequest | null>(null)
+  const [agentState, setAgentState] = useState<AgentState>('IDLE')
+  const approvalClicked = useRef(false)
 
-  const add = useCallback((role: ChatMessage['role'], text: string) => {
+  const add = useCallback((role: ChatMessage['role'], text: string, toolStatus?: ChatMessage['toolStatus']) => {
     const id = nextMessageId.current++ // outside the updater, which React may run twice
-    setMessages((m) => [...m, { id, role, text }])
+    setMessages((m) => [...m, { id, role, text, toolStatus }])
     return id
   }, [])
 
@@ -52,6 +65,20 @@ export function useChat() {
       } else if (m.type === 'error') {
         if (current && (m.id == null || m.id === current.requestId)) finish()
         add('system', m.message)
+      } else if (m.type === 'agent_state') {
+        setAgentState(m.state)
+      } else if (m.type === 'tool_started') {
+        add('tool', `${m.summary}...`)
+      } else if (m.type === 'tool_finished') {
+        add('tool', m.summary, m.status)
+      } else if (m.type === 'approval_request') {
+        approvalClicked.current = false
+        setApproval({
+          callId: m.call_id,
+          tool: m.tool,
+          description: m.description,
+          expiresAt: Date.now() + m.expires_in_s * 1000,
+        })
       }
     },
     [add, finish],
@@ -63,11 +90,12 @@ export function useChat() {
         finish()
         add('system', 'Connection lost before the reply finished.')
       }
+      if (s !== 'connected') setApproval(null)
     },
     [add, finish],
   )
 
-  const { status, sendChat, sendCancel } = useAgentConnection(handleServerMessage, handleStatus)
+  const { status, sendChat, sendCancel, sendApproval } = useAgentConnection(handleServerMessage, handleStatus)
 
   const send = useCallback(
     (text: string) => {
@@ -88,10 +116,17 @@ export function useChat() {
   )
 
   const stop = useCallback(() => {
-    if (!active.current) return
     sendCancel()
-    finish() // partial text stays on screen
+    setApproval(null)
+    if (active.current) finish() // partial text stays on screen
   }, [sendCancel, finish])
 
-  return { messages, send, stop, busy, status }
+  const respondApproval = useCallback((approved: boolean) => {
+    if (!approval || approvalClicked.current) return
+    approvalClicked.current = true
+    sendApproval(approval.callId, approved)
+    setApproval(null)
+  }, [approval, sendApproval])
+
+  return { messages, send, stop, busy, status, agentState, approval, respondApproval }
 }

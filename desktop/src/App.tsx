@@ -67,7 +67,7 @@ export default function App() {
   const power = usePetState()
   const active = power === 'active'
   const [chatOpen, setChatOpen] = useState(false)
-  const { messages, send, stop, busy, status } = useChat()
+  const { messages, send, stop, busy, status, agentState, approval, respondApproval } = useChat()
 
   return (
     <div className="pet-root">
@@ -76,6 +76,9 @@ export default function App() {
           messages={messages}
           status={status}
           busy={busy}
+          agentState={agentState}
+          approval={approval}
+          onApproval={respondApproval}
           onSend={send}
           onStop={stop}
           onClose={() => setChatOpen(false)}

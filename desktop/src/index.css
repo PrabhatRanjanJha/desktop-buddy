@@ -172,3 +172,64 @@ html, body, #root {
   background: #8a8a8a;
   color: #fff;
 }
+
+.chat-msg-tool {
+  align-self: stretch;
+  max-width: 100%;
+  border-left: 3px solid #8a8a8a;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: #ddd;
+  font-size: 12px;
+}
+
+.tool-succeeded { border-left-color: #3ddc84; }
+.tool-not-verified { border-left-color: #e0b341; }
+.tool-failed { border-left-color: #e5484d; }
+.tool-denied { border-left-color: #b07cff; }
+.tool-invalid { border-left-color: #b07cff; }
+
+.approval-card {
+  padding: 8px;
+  border: 1px solid rgba(255, 138, 61, 0.5);
+  border-radius: 10px;
+  background: rgba(255, 138, 61, 0.12);
+}
+
+.approval-title {
+  font-weight: 700;
+  color: #ffb078;
+}
+
+.approval-description {
+  margin: 4px 0 7px;
+  font-size: 12px;
+  word-break: break-word;
+}
+
+.approval-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.approval-actions button {
+  border: none;
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: #ff8a3d;
+  color: #1a1a1a;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.approval-actions button.deny {
+  background: #5a5a64;
+  color: #fff;
+}
+
+.approval-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

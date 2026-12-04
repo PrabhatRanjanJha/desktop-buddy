@@ -19,8 +19,13 @@ class ChatMessage(BaseModel):
 class CancelMessage(BaseModel):
     type: Literal["cancel"]
 
+class ApprovalResponseMessage(BaseModel):
+    type: Literal["approval_response"]
+    call_id: str = Field(min_length=1, max_length=128)
+    approved: bool
 
-ClientMessage = Annotated[Union[AuthMessage, ChatMessage, CancelMessage], Field(discriminator="type")]
+
+ClientMessage = Annotated[Union[AuthMessage, ChatMessage, CancelMessage, ApprovalResponseMessage], Field(discriminator="type")]
 client_message_adapter = TypeAdapter(ClientMessage)
 
 
@@ -45,3 +50,34 @@ class ErrorMessage(BaseModel):
     type: Literal["error"] = "error"
     message: str
     id: str | None = None
+
+
+class AgentStateMessage(BaseModel):
+    type: Literal["agent_state"] = "agent_state"
+    state: str
+
+
+class ToolStartedMessage(BaseModel):
+    type: Literal["tool_started"] = "tool_started"
+    id: str
+    call_id: str
+    tool: str
+    summary: str
+
+
+class ToolFinishedMessage(BaseModel):
+    type: Literal["tool_finished"] = "tool_finished"
+    id: str
+    call_id: str
+    tool: str
+    status: str
+    summary: str
+
+
+class ApprovalRequestMessage(BaseModel):
+    type: Literal["approval_request"] = "approval_request"
+    id: str
+    call_id: str
+    tool: str
+    description: str
+    expires_in_s: int

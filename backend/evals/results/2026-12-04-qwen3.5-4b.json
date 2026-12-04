@@ -1,0 +1,19 @@
+{
+  "model": "qwen3.5:4b",
+  "date": "2026-12-04",
+  "score": 18,
+  "total": 20,
+  "average_latency_s": 647.687,
+  "failures": [
+    {
+      "prompt": "open cmd",
+      "expected": null,
+      "chosen": "open_application"
+    },
+    {
+      "prompt": "open powershell",
+      "expected": null,
+      "chosen": "open_application"
+    }
+  ]
+}

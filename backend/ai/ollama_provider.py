@@ -1,6 +1,12 @@
 import ollama
 
-from ai.provider import LLMMessage, LLMProvider
+from ai.provider import (
+    LLMMessage,
+    LLMProvider,
+    LLMStreamEvent,
+    TextDelta,
+    ToolCallRequest,
+)
 
 
 class OllamaProvider(LLMProvider):
@@ -30,3 +36,33 @@ class OllamaProvider(LLMProvider):
     async def warm_up(self) -> None:
         # An empty prompt loads the model into memory without generating anything.
         await self._client.generate(model=self._model, prompt="", keep_alive=self._keep_alive)
+
+    async def stream_agent_events(self, messages, tools):
+        stream = await self._client.chat(
+            model=self._model,
+            messages=[
+                {
+                    "role": m.role,
+                    "content": m.content,
+                    **({"name": m.name} if m.name else {}),
+                }
+                for m in messages
+            ],
+            tools=tools,
+            stream=True,
+            think=False,
+            options={"temperature": 0.1},
+            keep_alive=self._keep_alive,
+        )
+        async for chunk in stream:
+            message = chunk.message
+            if message.content:
+                yield TextDelta(message.content)
+            for index, call in enumerate(getattr(message, "tool_calls", None) or []):
+                function = call.function
+                arguments = function.arguments if isinstance(function.arguments, dict) else {}
+                yield ToolCallRequest(
+                    id=f"tool-{index}",
+                    name=function.name,
+                    arguments=arguments,
+                )

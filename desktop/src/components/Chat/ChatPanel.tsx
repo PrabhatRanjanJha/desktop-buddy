@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ChatMessage } from '../../hooks/useChat'
+import type { ApprovalRequest, AgentState, ChatMessage } from '../../hooks/useChat'
 import { setHover } from '../../lib/interactive'
 import type { ConnectionStatus } from '../../services/websocket'
 
@@ -13,13 +13,27 @@ type Props = {
   messages: ChatMessage[]
   status: ConnectionStatus
   busy: boolean
+  agentState: AgentState
+  approval: ApprovalRequest | null
+  onApproval: (approved: boolean) => void
   onSend: (text: string) => void
   onStop: () => void
   onClose: () => void
 }
 
-export default function ChatPanel({ messages, status, busy, onSend, onStop, onClose }: Props) {
+export default function ChatPanel({
+  messages,
+  status,
+  busy,
+  agentState,
+  approval,
+  onApproval,
+  onSend,
+  onStop,
+  onClose,
+}: Props) {
   const [draft, setDraft] = useState('')
+  const [secondsLeft, setSecondsLeft] = useState(0)
   const endRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
@@ -36,6 +50,16 @@ export default function ChatPanel({ messages, status, busy, onSend, onStop, onCl
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [messages])
 
+  useEffect(() => {
+    if (!approval) {
+      return
+    }
+    const update = () => setSecondsLeft(Math.max(0, Math.ceil((approval.expiresAt - Date.now()) / 1000)))
+    update()
+    const timer = window.setInterval(update, 1000)
+    return () => window.clearInterval(timer)
+  }, [approval])
+
   const submit = () => {
     if (busy || !draft.trim()) return // keep the draft while a reply is streaming
     onSend(draft)
@@ -50,7 +74,9 @@ export default function ChatPanel({ messages, status, busy, onSend, onStop, onCl
     >
       <div className="chat-header">
         <span>Buddy</span>
-        <span className={`chat-status chat-status-${status}`}>{STATUS_LABEL[status]}</span>
+        <span className={`chat-status chat-status-${status}`}>
+          {STATUS_LABEL[status]} · {agentState.toLowerCase().replace('_', ' ')}
+        </span>
         <button className="chat-close" onClick={onClose} aria-label="Close chat">
           ×
         </button>
@@ -58,10 +84,21 @@ export default function ChatPanel({ messages, status, busy, onSend, onStop, onCl
 
       <div className="chat-messages">
         {messages.map((m) => (
-          <div key={m.id} className={`chat-msg chat-msg-${m.role}`}>
+          <div key={m.id} className={`chat-msg chat-msg-${m.role}${m.toolStatus ? ` tool-${m.toolStatus.toLowerCase().replace('_', '-')}` : ''}`}>
             {m.text || '...'}
           </div>
         ))}
+        {approval && (
+          <div className="approval-card">
+            <div className="approval-title">Allow {approval.tool}?</div>
+            <div className="approval-description">{approval.description}</div>
+            <div className="approval-actions">
+              <button onClick={() => onApproval(true)} disabled={secondsLeft === 0}>Allow</button>
+              <button className="deny" onClick={() => onApproval(false)}>Deny</button>
+              <span>{secondsLeft}s</span>
+            </div>
+          </div>
+        )}
         <div ref={endRef} />
       </div>
 
