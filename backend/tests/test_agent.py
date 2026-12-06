@@ -50,3 +50,27 @@ async def test_agent_tool_failure_and_injection(tmp_path):
 async def async_append(sent, message):
     sent.append(message)
 
+
+@pytest.mark.asyncio
+async def test_reflex_reply_skips_second_model_call(tmp_path):
+    registry = ToolRegistry()
+    from tools.registry import Tool, Risk
+    from tools.definitions import GetActiveWindowArgs
+    registry.register(Tool(
+        "get_active_window", "window", Risk.READ, GetActiveWindowArgs,
+        lambda args: ToolResult(
+            status="SUCCEEDED",
+            message="Foreground window found.",
+            data={"process": "Code.exe", "title": "README.md"},
+        ),
+    ))
+    provider = FakeProvider([[ToolCallRequest("a", "get_active_window", {})]])
+    sent = []
+    async def send(message):
+        sent.append(message)
+    agent = Agent(provider, registry, ApprovalManager(), AuditLog(str(tmp_path / "audit.jsonl")), send)
+    await agent.run("r1", [], "what window am I in?", asyncio.Event())
+    chunks = [m.text for m in sent if hasattr(m, "text") and m.type == "chat_chunk"]
+    assert chunks
+    assert "Code.exe" in "".join(chunks)
+

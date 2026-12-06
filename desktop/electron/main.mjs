@@ -24,6 +24,9 @@ const BACKEND_DIR = path.join(__dirname, '../../backend')
 const BACKEND_PYTHON = path.join(BACKEND_DIR, '.venv', 'Scripts', 'python.exe')
 const backendToken = randomBytes(32).toString('hex') // new on every launch
 let backendProcess = null
+let backendRestartCount = 0
+let backendRestartTimer = null
+let appQuitting = false
 
 let petWindow = null
 let tray = null // keep a reference, or the tray icon can disappear (garbage collection)
@@ -222,6 +225,17 @@ function startBackend() {
   backendProcess.on('exit', (code) => {
     console.log(`[backend] exited with code ${code}`)
     backendProcess = null
+    if (appQuitting) return
+    if (backendRestartCount >= 5) {
+      if (petWindow && !petWindow.isDestroyed()) {
+        petWindow.webContents.send('pet:backend-status', 'offline')
+      }
+      console.error('[backend] stopped after 5 restart attempts')
+      return
+    }
+    const delay = Math.min(1000 * 2 ** backendRestartCount, 8000)
+    backendRestartCount += 1
+    backendRestartTimer = setTimeout(startBackend, delay)
   })
 }
 
@@ -251,6 +265,8 @@ app.whenReady().then(() => {
 })
 
 app.on('will-quit', () => {
+  appQuitting = true
+  if (backendRestartTimer) clearTimeout(backendRestartTimer)
   globalShortcut.unregisterAll()
   stopBackend()
 })

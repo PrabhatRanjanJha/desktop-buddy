@@ -1,4 +1,5 @@
 import ollama
+import os
 
 from ai.provider import (
     LLMMessage,
@@ -21,11 +22,13 @@ class OllamaProvider(LLMProvider):
         self._client = ollama.AsyncClient(host=host)
 
     async def stream_chat(self, messages: list[LLMMessage]):
+        options = {"num_thread": int(os.environ.get("BUDDY_NUM_THREAD", "10"))}
         stream = await self._client.chat(
             model=self._model,
             messages=[{"role": m.role, "content": m.content} for m in messages],
             stream=True,
             think=False,  # reasoning tokens cost minutes on a CPU
+            options=options,
             keep_alive=self._keep_alive,
         )
         async for chunk in stream:
@@ -38,6 +41,10 @@ class OllamaProvider(LLMProvider):
         await self._client.generate(model=self._model, prompt="", keep_alive=self._keep_alive)
 
     async def stream_agent_events(self, messages, tools):
+        options = {
+            "temperature": 0.1,
+            "num_thread": int(os.environ.get("BUDDY_NUM_THREAD", "10")),
+        }
         stream = await self._client.chat(
             model=self._model,
             messages=[
@@ -51,7 +58,7 @@ class OllamaProvider(LLMProvider):
             tools=tools,
             stream=True,
             think=False,
-            options={"temperature": 0.1},
+            options=options,
             keep_alive=self._keep_alive,
         )
         async for chunk in stream:

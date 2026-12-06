@@ -13,3 +13,5 @@ Approvals use a generated call ID and expire after 60 seconds. Timeout, cancel, 
 Audit records are JSON Lines in `backend/data/audit.jsonl`, capped and rotated near 1 MB. They do not contain window titles, file lists, or file contents.
 
 The Start Menu lookup defaults on and can be disabled with `BUDDY_START_MENU_LOOKUP=0`. Disabling lookup reduces name ambiguity and discovery, but limits application resolution to aliases and the optional user config.
+
+Start Menu `.lnk` shortcuts are resolved to their target before launch. The resolved executable is checked against the deny list; unresolved or ambiguous shortcuts fail safely.

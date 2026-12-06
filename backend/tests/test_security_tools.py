@@ -14,6 +14,7 @@ from tools.definitions import (
     browser_search_handler,
     open_application_handler,
     search_files_handler,
+    is_reparse_point,
 )
 from tools.registry import Risk
 from tools.definitions import build_registry
@@ -52,6 +53,11 @@ def test_permissions():
     os.environ.pop("BUDDY_ASK_BEFORE_LOW_RISK", None)
 
 
+def test_reparse_attribute_helper():
+    assert is_reparse_point(type("Stat", (), {"st_file_attributes": 0x400})())
+    assert not is_reparse_point(type("Stat", (), {"st_file_attributes": 0x20})())
+
+
 def test_search_files(tmp_path):
     (tmp_path / "alpha.txt").write_text("not read", encoding="utf-8")
     (tmp_path / "ALPHABET.md").write_text("not read", encoding="utf-8")
@@ -88,11 +94,46 @@ def test_open_application_deny_and_shell_false(monkeypatch):
     assert not popen_calls
 
 
+def test_resolved_shortcut_target_is_denied(tmp_path, monkeypatch):
+    programs = tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    programs.mkdir(parents=True)
+    (programs / "unsafe.lnk").write_bytes(b"shortcut")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    popen_calls = []
+    fake_process = type("P", (), {"poll": lambda self: None})()
+    def fake_popen(args, shell=False):
+        popen_calls.append((args, shell))
+        return fake_process
+    result = open_application_handler(
+        OpenApplicationArgs(name="unsafe"),
+        popen=fake_popen,
+        start_menu_lookup=True,
+        snapshot_windows=lambda: set(),
+        lnk_resolver=lambda path: r"C:\Windows\System32\cmd.exe",
+    )
+    assert result.status == "DENIED"
+
+
+def test_ambiguous_start_menu_match(tmp_path, monkeypatch):
+    programs = tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    programs.mkdir(parents=True)
+    (programs / "edge.lnk").write_bytes(b"one")
+    (programs / "edge dev.lnk").write_bytes(b"two")
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    result = open_application_handler(
+        OpenApplicationArgs(name="edge"),
+        start_menu_lookup=True,
+        snapshot_windows=lambda: set(),
+    )
+    assert result.status == "FAILED"
+    assert "edge" in result.message
+
+
 def test_dev_tool_absent(monkeypatch):
     monkeypatch.delenv("BUDDY_DEV_TOOLS", raising=False)
     assert "debug_confirm_demo" not in build_registry().names()
     monkeypatch.setenv("BUDDY_DEV_TOOLS", "1")
-    assert "debug_confirm_demo" in build_registry().names()
+    assert "debug_confirm_demo" not in build_registry().names()
 
 
 @pytest.mark.asyncio

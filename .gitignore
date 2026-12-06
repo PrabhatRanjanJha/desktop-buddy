@@ -8,6 +8,7 @@ __pycache__/
 *.db
 *.sqlite3
 backend/data/
+.coverage
 
 # Safety net for Node
 node_modules/

@@ -45,6 +45,10 @@ class ChatDone(BaseModel):
     type: Literal["chat_done"] = "chat_done"
     id: str
 
+class ChatCancelledMessage(BaseModel):
+    type: Literal["chat_cancelled"] = "chat_cancelled"
+    id: str
+
 
 class ErrorMessage(BaseModel):
     type: Literal["error"] = "error"

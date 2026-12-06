@@ -11,7 +11,7 @@ import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from ai.ollama_provider import OllamaProvider
+from ai.provider_factory import build_provider
 from ai.prompts import SYSTEM_PROMPT
 from ai.provider import LLMMessage, LLMProvider
 from core.agent import Agent
@@ -19,14 +19,18 @@ from security.approvals import ApprovalManager
 from security.audit import AuditLog
 from tools.definitions import build_registry
 from protocol import (
+    AgentStateMessage,
+    ApprovalRequestMessage,
     ApprovalResponseMessage,
     AuthMessage,
     CancelMessage,
     ChatChunk,
     ChatDone,
+    ChatCancelledMessage,
     ChatMessage,
     ErrorMessage,
     ReadyMessage,
+    ToolFinishedMessage,
     client_message_adapter,
 )
 
@@ -48,7 +52,7 @@ MAX_STORED_MESSAGES = 40
 if len(TOKEN) < 16:
     raise RuntimeError("BUDDY_TOKEN is missing or too short. Refusing to start without authentication.")
 
-provider: LLMProvider = OllamaProvider(MODEL)
+provider: LLMProvider = build_provider(MODEL)
 registry = build_registry()
 approvals = ApprovalManager()
 audit = AuditLog()
@@ -109,12 +113,39 @@ async def run_chat(
     except ConnectionError:
         await send_error(ws, "Can't reach Ollama. Is the Ollama app running?", msg.id)
     except ollama.ResponseError as exc:
-        await send_error(ws, f"Ollama error: {exc.error}", msg.id)
+        await send_error(ws, "Ollama could not complete the model request.", msg.id)
+        log.exception("Ollama model request failed")
     except Exception:
         log.exception("Chat generation failed")
-        await send_error(ws, "Something went wrong while generating a reply.", msg.id)
+        await send_error(ws, "The model request stopped unexpectedly. Please try again.", msg.id)
     finally:
         del history[:-MAX_STORED_MESSAGES]
+
+
+async def run_dev_approval(ws: WebSocket, msg: ChatMessage, cancelled: asyncio.Event) -> None:
+    call_id, future = approvals.create("debug_confirm_demo: harmless approval demo")
+    await ws.send_text(AgentStateMessage(state="WAITING_APPROVAL").model_dump_json())
+    await ws.send_text(ApprovalRequestMessage(
+        id=msg.id,
+        call_id=call_id,
+        tool="debug_confirm_demo",
+        description="debug_confirm_demo: harmless approval demo",
+        expires_in_s=60,
+    ).model_dump_json())
+    try:
+        approved = await asyncio.wait_for(future, timeout=60)
+    except asyncio.TimeoutError:
+        approved = False
+    if cancelled.is_set():
+        return
+    await ws.send_text(ToolFinishedMessage(
+        id=msg.id,
+        call_id=call_id,
+        tool="debug_confirm_demo",
+        status="SUCCEEDED" if approved else "DENIED",
+        summary="Approval demo confirmed; no action taken." if approved else "Approval demo denied.",
+    ).model_dump_json())
+    await ws.send_text(ChatDone(id=msg.id).model_dump_json())
 
 
 @app.websocket("/ws")
@@ -144,6 +175,7 @@ async def ws_endpoint(ws: WebSocket) -> None:
     history: list[LLMMessage] = []
     chat_task: asyncio.Task | None = None
     cancelled = asyncio.Event()
+    active_request_id: str | None = None
     warm_task = asyncio.create_task(warm_up())  # load the model while the user opens the chat
 
     try:
@@ -159,14 +191,25 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 if chat_task is not None and not chat_task.done():
                     await send_error(ws, "Still answering the previous message.", msg.id)
                     continue
+                if msg.text.strip() == "/dev-approval" and os.environ.get("BUDDY_DEV_TOOLS") == "1":
+                    active_request_id = msg.id
+                    cancelled = asyncio.Event()
+                    chat_task = asyncio.create_task(run_dev_approval(ws, msg, cancelled))
+                    continue
+                if msg.text.strip().startswith("/dev-approval"):
+                    await send_error(ws, "Dev approval is not enabled.", msg.id)
+                    continue
                 cancelled = asyncio.Event()
+                active_request_id = msg.id
                 chat_task = asyncio.create_task(run_chat(ws, history, msg, cancelled))
             elif isinstance(msg, CancelMessage):
                 cancelled.set()
                 approvals.deny_all()
                 if chat_task is not None and not chat_task.done():
-                    chat_task.cancel()
                     await asyncio.gather(chat_task, return_exceptions=True)
+                if active_request_id is not None:
+                    await ws.send_text(ChatCancelledMessage(id=active_request_id).model_dump_json())
+                    active_request_id = None
             elif isinstance(msg, ApprovalResponseMessage):
                 approvals.respond(msg.call_id, msg.approved)
     except WebSocketDisconnect:

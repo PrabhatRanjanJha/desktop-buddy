@@ -4,6 +4,7 @@ export type ServerMessage =
   | { type: 'ready'; version: string }
   | { type: 'chat_chunk'; id: string; text: string }
   | { type: 'chat_done'; id: string }
+  | { type: 'chat_cancelled'; id: string }
   | { type: 'agent_state'; state: 'IDLE' | 'THINKING' | 'EXECUTING' | 'WAITING_APPROVAL' | 'ERROR' }
   | { type: 'tool_started'; id: string; call_id: string; tool: string; summary: string }
   | { type: 'tool_finished'; id: string; call_id: string; tool: string; status: 'SUCCEEDED' | 'NOT_VERIFIED' | 'FAILED' | 'DENIED' | 'INVALID'; summary: string }

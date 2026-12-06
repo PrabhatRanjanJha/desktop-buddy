@@ -1,0 +1,14 @@
+[
+  {
+    "run": 1,
+    "seconds": 21.203,
+    "prompt_eval_count": 556,
+    "prompt_eval_duration_ns": 10395107000
+  },
+  {
+    "run": 2,
+    "seconds": 1.484,
+    "prompt_eval_count": 556,
+    "prompt_eval_duration_ns": 149376000
+  }
+]

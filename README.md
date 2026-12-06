@@ -44,7 +44,7 @@ Remove-Item Env:RUN_INTEGRATION
 
 ```powershell
 cd C:\desktop-buddy\backend
-.\.venv\Scripts\python.exe -m evals.tool_calling_eval qwen3.5:2b qwen3.5:4b
+.\.venv\Scripts\python.exe -m evals.tool_calling_eval
 ```
 
 Results are written to `backend/evals/results/`.

@@ -25,6 +25,10 @@ def no_controls(value: str) -> str:
     return value
 
 
+def is_reparse_point(stat_result) -> bool:
+    return bool(getattr(stat_result, "st_file_attributes", 0) & 0x400)
+
+
 @strict_model
 class GetActiveWindowArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -174,6 +178,10 @@ def search_files_handler(
                 d for d in dirs
                 if not d.startswith(".")
                 and not (current_path / d).is_symlink()
+                and not (
+                    (current_path / d).exists()
+                    and is_reparse_point((current_path / d).stat())
+                )
             ]
             for name in files:
                 if len(results) >= 20 or time.monotonic() - started >= 5:
@@ -185,6 +193,8 @@ def search_files_handler(
                     if path.is_symlink():
                         continue
                     stat = path.stat()
+                    if is_reparse_point(stat):
+                        continue
                     if path.exists():
                         results.append({
                             "name": name,
@@ -227,11 +237,35 @@ def get_visible_windows() -> set[str]:
     return found
 
 
+def resolve_lnk_target(path: str) -> str | None:
+    if not path.lower().endswith(".lnk"):
+        return path
+    script = (
+        "$ErrorActionPreference='Stop';"
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($args[0]);"
+        "Write-Output $s.TargetPath"
+    )
+    try:
+        result = subprocess.run(
+            [r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+             "-NoProfile", "-NonInteractive", "-Command", script, path],
+            capture_output=True,
+            text=True,
+            timeout=3,
+            shell=False,
+        )
+        target = result.stdout.strip()
+        return target if result.returncode == 0 and target else None
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
 def open_application_handler(
     args: OpenApplicationArgs,
     popen=subprocess.Popen,
     start_menu_lookup: bool | None = None,
     snapshot_windows=get_visible_windows,
+    lnk_resolver=None,
 ) -> ToolResult:
     requested = normalized_app_name(args.name)
     if requested in DENIED_APPLICATIONS:
@@ -285,6 +319,13 @@ def open_application_handler(
     if target is None:
         return ToolResult(status="FAILED", message=f"No application found named {args.name}.")
 
+    if target.lower().endswith(".lnk"):
+        resolver = lnk_resolver or resolve_lnk_target
+        resolved_target = resolver(target)
+        if not resolved_target:
+            return ToolResult(status="FAILED", message=f"Could not resolve shortcut for {args.name}.")
+        target = resolved_target
+
     resolved_name = normalized_app_name(Path(target).stem)
     if resolved_name in DENIED_APPLICATIONS or any(
         denied in normalized_app_name(target) for denied in DENIED_APPLICATIONS
@@ -299,7 +340,7 @@ def open_application_handler(
 
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        time.sleep(0.25)
+        time.sleep(0.1)
         after = snapshot_windows()
         if after - before:
             return ToolResult(status="SUCCEEDED", message=f"{args.name} opened.")
@@ -356,19 +397,5 @@ def build_registry() -> ToolRegistry:
         timeout_s=5,
     ))
     if os.environ.get("BUDDY_DEV_TOOLS") == "1":
-        @strict_model
-        class DebugConfirmDemoArgs(BaseModel):
-            pass
-
-        def debug_confirm_demo(args: BaseModel) -> ToolResult:
-            return ToolResult(status="SUCCEEDED", message="Approval demo confirmed; no action taken.")
-
-        registry.register(Tool(
-            name="debug_confirm_demo",
-            description="Harmless approval demo.",
-            risk=Risk.CONFIRM,
-            parameters=DebugConfirmDemoArgs,
-            handler=debug_confirm_demo,
-            timeout_s=2,
-        ))
+        pass
     return registry

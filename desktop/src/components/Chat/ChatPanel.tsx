@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ApprovalRequest, AgentState, ChatMessage } from '../../hooks/useChat'
+import type { ApprovalRequest, AgentState } from '../../hooks/useChat'
+import type { TimelineEvent } from '../../lib/chatTimeline'
 import { setHover } from '../../lib/interactive'
 import type { ConnectionStatus } from '../../services/websocket'
 
@@ -10,9 +11,10 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
 }
 
 type Props = {
-  messages: ChatMessage[]
+  timeline: TimelineEvent[]
   status: ConnectionStatus
   busy: boolean
+  stopping: boolean
   agentState: AgentState
   approval: ApprovalRequest | null
   onApproval: (approved: boolean) => void
@@ -22,9 +24,10 @@ type Props = {
 }
 
 export default function ChatPanel({
-  messages,
+  timeline,
   status,
   busy,
+  stopping,
   agentState,
   approval,
   onApproval,
@@ -48,7 +51,7 @@ export default function ChatPanel({
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' })
-  }, [messages])
+  }, [timeline])
 
   useEffect(() => {
     if (!approval) {
@@ -83,22 +86,34 @@ export default function ChatPanel({
       </div>
 
       <div className="chat-messages">
-        {messages.map((m) => (
-          <div key={m.id} className={`chat-msg chat-msg-${m.role}${m.toolStatus ? ` tool-${m.toolStatus.toLowerCase().replace('_', '-')}` : ''}`}>
-            {m.text || '...'}
-          </div>
-        ))}
-        {approval && (
-          <div className="approval-card">
-            <div className="approval-title">Allow {approval.tool}?</div>
-            <div className="approval-description">{approval.description}</div>
-            <div className="approval-actions">
-              <button onClick={() => onApproval(true)} disabled={secondsLeft === 0}>Allow</button>
-              <button className="deny" onClick={() => onApproval(false)}>Deny</button>
-              <span>{secondsLeft}s</span>
+        {timeline.map((item) => {
+          if (item.type === 'approval') {
+            if (approval?.callId !== item.callId) return null
+            return (
+              <div key={item.id} className="approval-card">
+                <div className="approval-title">Allow {item.tool}?</div>
+                <div className="approval-description">{item.description}</div>
+                <div className="approval-actions">
+                  <button onClick={() => onApproval(true)} disabled={secondsLeft === 0}>Allow</button>
+                  <button className="deny" onClick={() => onApproval(false)}>Deny</button>
+                  <span>{secondsLeft}s</span>
+                </div>
+              </div>
+            )
+          }
+          const role = item.type === 'text-chunk' ? 'pet'
+            : item.type === 'tool' ? 'tool'
+              : item.type === 'user' ? 'user'
+                : 'system'
+          const statusClass = item.type === 'tool' && item.status
+            ? ` tool-${item.status.toLowerCase().replace('_', '-')}`
+            : ''
+          return (
+            <div key={item.id} className={`chat-msg chat-msg-${role}${statusClass}`}>
+              {'text' in item ? item.text || '...' : ''}
             </div>
-          </div>
-        )}
+          )
+        })}
         <div ref={endRef} />
       </div>
 
@@ -113,7 +128,9 @@ export default function ChatPanel({
             if (e.key === 'Escape') onClose()
           }}
         />
-        {busy ? (
+        {stopping ? (
+          <button className="chat-stop" disabled>Stopping...</button>
+        ) : busy ? (
           <button className="chat-stop" onClick={onStop}>
             Stop
           </button>

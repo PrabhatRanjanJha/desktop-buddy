@@ -1,0 +1,30 @@
+[
+  {
+    "num_thread": 6,
+    "seconds": 25.531,
+    "prompt_eval_count": 556,
+    "prompt_eval_duration_ns": 14514470000,
+    "tokens_per_second": 38.31
+  },
+  {
+    "num_thread": 8,
+    "seconds": 21.297,
+    "prompt_eval_count": 556,
+    "prompt_eval_duration_ns": 11758548000,
+    "tokens_per_second": 47.28
+  },
+  {
+    "num_thread": 10,
+    "seconds": 19.375,
+    "prompt_eval_count": 556,
+    "prompt_eval_duration_ns": 9865259000,
+    "tokens_per_second": 56.36
+  },
+  {
+    "num_thread": 12,
+    "seconds": 20.469,
+    "prompt_eval_count": 556,
+    "prompt_eval_duration_ns": 10492751000,
+    "tokens_per_second": 52.99
+  }
+]
