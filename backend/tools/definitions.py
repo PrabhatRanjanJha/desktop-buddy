@@ -2,6 +2,7 @@ import ctypes
 import os
 import re
 import subprocess
+import threading
 import time
 import webbrowser
 from ctypes import wintypes
@@ -210,14 +211,96 @@ def search_files_handler(
     return ToolResult(status="SUCCEEDED", message=message, data={"results": results[:20]})
 
 
-DENIED_APPLICATIONS = {
-    "cmd", "powershell", "pwsh", "windows terminal", "wt", "wscript",
-    "cscript", "mshta", "regedit", "mmc", "taskmgr",
+DENIED_REQUESTED_APPLICATIONS = (
+    "cmd", "command prompt", "powershell", "windows powershell", "pwsh",
+    "terminal", "windows terminal", "wt", "wscript", "cscript", "mshta",
+    "regedit", "registry editor", "mmc", "taskmgr", "task manager",
+)
+DENIED_TARGETS = {
+    "cmd.exe", "powershell.exe", "powershell_ise.exe", "pwsh.exe", "wt.exe",
+    "wscript.exe", "cscript.exe", "mshta.exe", "regedit.exe", "mmc.exe",
+    "taskmgr.exe", "bash.exe", "wsl.exe", "rundll32.exe", "regsvr32.exe",
+    "msiexec.exe", "reg.exe", "schtasks.exe", "sc.exe", "net.exe",
+    "net1.exe", "certutil.exe", "bitsadmin.exe", "cmstp.exe",
 }
+
+_LNK_RESOLUTION_SCRIPT = (
+    "$ErrorActionPreference = 'Stop'; "
+    "$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($env:BUDDY_LNK_PATH); "
+    "Write-Output $shortcut.TargetPath"
+)
+_LNK_CACHE: dict[tuple[str, int], str | None] = {}
+_LNK_CACHE_LOCK = threading.Lock()
 
 
 def normalized_app_name(value: str) -> str:
-    return re.sub(r"\s+", " ", value.strip()).casefold()
+    normalized = re.sub(r"\s+", " ", value.strip()).casefold()
+    if normalized.endswith(".exe"):
+        normalized = normalized[:-4].rstrip()
+    return normalized
+
+
+def is_denied_requested_name(value: str) -> bool:
+    normalized = normalized_app_name(value)
+    return any(
+        re.search(rf"(?<!\w){re.escape(denied)}(?!\w)", normalized)
+        for denied in DENIED_REQUESTED_APPLICATIONS
+    )
+
+
+def is_denied_target(path: str) -> bool:
+    return Path(path).name.casefold() in DENIED_TARGETS
+
+
+def start_menu_program_roots() -> list[Path]:
+    roots: list[Path] = []
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        roots.append(Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+    common = os.environ.get("ProgramData", r"C:\ProgramData")
+    roots.append(Path(common) / "Microsoft" / "Windows" / "Start Menu" / "Programs")
+    return [root.resolve() for root in roots if root.is_dir()]
+
+
+def path_is_within(path: Path, roots: list[Path]) -> bool:
+    candidate = os.path.normcase(os.path.abspath(str(path)))
+    for root in roots:
+        normalized_root = os.path.normcase(os.path.abspath(str(root)))
+        try:
+            if os.path.commonpath((candidate, normalized_root)) == normalized_root:
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def allowed_application_roots() -> list[Path]:
+    candidates = [
+        os.environ.get("ProgramFiles", r"C:\Program Files"),
+        os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
+    ]
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if local_app_data:
+        candidates.append(str(Path(local_app_data) / "Programs"))
+    candidates.append(os.environ.get("WINDIR", r"C:\Windows"))
+    return [Path(root) for root in candidates if root]
+
+
+def validate_application_target(target: str | Path) -> Path | None:
+    candidate = Path(target)
+    if not candidate.is_absolute():
+        return None
+    try:
+        candidate = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return None
+    if (
+        candidate.suffix.casefold() != ".exe"
+        or not candidate.is_file()
+        or not path_is_within(candidate, allowed_application_roots())
+    ):
+        return None
+    return candidate
 
 
 def get_visible_windows() -> set[str]:
@@ -237,27 +320,51 @@ def get_visible_windows() -> set[str]:
     return found
 
 
-def resolve_lnk_target(path: str) -> str | None:
-    if not path.lower().endswith(".lnk"):
-        return path
-    script = (
-        "$ErrorActionPreference='Stop';"
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut($args[0]);"
-        "Write-Output $s.TargetPath"
-    )
+def resolve_lnk_target(path: str, allowed_roots: list[Path] | None = None) -> str | None:
+    shortcut = Path(path)
+    roots = [root.resolve() for root in (allowed_roots or start_menu_program_roots())]
+    try:
+        resolved_shortcut = shortcut.resolve(strict=True)
+        modified_ns = resolved_shortcut.stat().st_mtime_ns
+    except (OSError, RuntimeError):
+        return None
+    if resolved_shortcut.suffix.casefold() != ".lnk" or not path_is_within(resolved_shortcut, roots):
+        return None
+    cache_key = (str(resolved_shortcut).casefold(), modified_ns)
+    with _LNK_CACHE_LOCK:
+        if cache_key in _LNK_CACHE:
+            cached = _LNK_CACHE[cache_key]
+            validated = validate_application_target(cached) if cached else None
+            _LNK_CACHE[cache_key] = str(validated) if validated else None
+            return _LNK_CACHE[cache_key]
+
+    env = os.environ.copy()
+    env["BUDDY_LNK_PATH"] = str(resolved_shortcut)
+    env.pop("BUDDY_TOKEN", None)
     try:
         result = subprocess.run(
-            [r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
-             "-NoProfile", "-NonInteractive", "-Command", script, path],
+            [
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                _LNK_RESOLUTION_SCRIPT,
+            ],
             capture_output=True,
             text=True,
             timeout=3,
             shell=False,
+            env=env,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
-        target = result.stdout.strip()
-        return target if result.returncode == 0 and target else None
-    except (OSError, subprocess.SubprocessError):
-        return None
+        target_text = result.stdout.strip()
+        target = validate_application_target(target_text) if result.returncode == 0 and target_text else None
+        target_text = str(target) if target else None
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        target_text = None
+    with _LNK_CACHE_LOCK:
+        _LNK_CACHE[cache_key] = target_text
+    return target_text
 
 
 def open_application_handler(
@@ -268,7 +375,7 @@ def open_application_handler(
     lnk_resolver=None,
 ) -> ToolResult:
     requested = normalized_app_name(args.name)
-    if requested in DENIED_APPLICATIONS:
+    if is_denied_requested_name(args.name):
         return ToolResult(status="DENIED", message="That application is not allowed.")
 
     aliases = {
@@ -295,17 +402,9 @@ def open_application_handler(
     )
     if target is None and lookup_enabled:
         candidates: list[str] = []
-        roots = [
-            Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" if os.environ.get("APPDATA") else None,
-            Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "Microsoft" / "Windows" / "Start Menu" / "Programs",
-        ]
+        roots = start_menu_program_roots()
         for base in roots:
-            if not base:
-                continue
-            start_menu = base
-            if not start_menu.exists():
-                continue
-            for path in start_menu.rglob("*.lnk"):
+            for path in base.rglob("*.lnk"):
                 stem = normalized_app_name(path.stem)
                 if stem == requested or stem.startswith(requested):
                     candidates.append(str(path))
@@ -323,14 +422,23 @@ def open_application_handler(
         resolver = lnk_resolver or resolve_lnk_target
         resolved_target = resolver(target)
         if not resolved_target:
-            return ToolResult(status="FAILED", message=f"Could not resolve shortcut for {args.name}.")
+            return ToolResult(status="FAILED", message=f"Could not safely resolve shortcut for {args.name}.")
         target = resolved_target
 
-    resolved_name = normalized_app_name(Path(target).stem)
-    if resolved_name in DENIED_APPLICATIONS or any(
-        denied in normalized_app_name(target) for denied in DENIED_APPLICATIONS
-    ):
+    target_path = Path(target)
+    try:
+        canonical_target = target_path.resolve(strict=True) if target_path.is_absolute() else target_path
+    except (OSError, RuntimeError):
+        return ToolResult(status="FAILED", message="Application target does not exist.")
+    if is_denied_target(str(canonical_target)):
         return ToolResult(status="DENIED", message="The resolved application is not allowed.")
+    validated_target = validate_application_target(target_path)
+    if not validated_target:
+        return ToolResult(
+            status="FAILED",
+            message="Application target must be an existing executable under an approved Windows application folder.",
+        )
+    target = str(validated_target)
 
     before = snapshot_windows()
     try:

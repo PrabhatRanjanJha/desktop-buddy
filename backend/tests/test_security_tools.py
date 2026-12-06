@@ -1,5 +1,6 @@
 import asyncio
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from tools.definitions import (
     open_application_handler,
     search_files_handler,
     is_reparse_point,
+    resolve_lnk_target,
 )
 from tools.registry import Risk
 from tools.definitions import build_registry
@@ -114,6 +116,54 @@ def test_resolved_shortcut_target_is_denied(tmp_path, monkeypatch):
     assert result.status == "DENIED"
 
 
+@pytest.mark.parametrize("name", ["windows powershell", "Command Prompt", "cmd.exe"])
+def test_dangerous_requested_application_names_are_denied(name):
+    calls = []
+    result = open_application_handler(
+        OpenApplicationArgs(name=name),
+        popen=lambda *args, **kwargs: calls.append((args, kwargs)),
+        snapshot_windows=lambda: set(),
+    )
+    assert result.status == "DENIED"
+    assert not calls
+
+
+@pytest.mark.parametrize(
+    ("target_name", "target_location", "expected_status"),
+    [
+        ("setup.bat", "allowed", "FAILED"),
+        ("safe.exe", "outside", "FAILED"),
+        ("cmd.exe", "allowed", "DENIED"),
+    ],
+)
+def test_shortcut_target_validation(
+    tmp_path, monkeypatch, target_name, target_location, expected_status
+):
+    programs = tmp_path / "profile" / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    programs.mkdir(parents=True)
+    (programs / "candidate.lnk").write_bytes(b"shortcut")
+    allowed_root = tmp_path / "allowed"
+    allowed_root.mkdir()
+    outside_root = tmp_path / "outside"
+    outside_root.mkdir()
+    allowed_target = allowed_root / target_name if target_location == "allowed" else outside_root / target_name
+    allowed_target.write_bytes(b"placeholder executable")
+    monkeypatch.setenv("APPDATA", str(programs.parents[3]))
+    monkeypatch.setenv("ProgramData", str(tmp_path / "common"))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "program-files"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "program-files-x86"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setenv("WINDIR", str(allowed_root))
+    result = open_application_handler(
+        OpenApplicationArgs(name="candidate"),
+        popen=lambda *args, **kwargs: pytest.fail("unsafe target must not launch"),
+        start_menu_lookup=True,
+        snapshot_windows=lambda: set(),
+        lnk_resolver=lambda path: str(allowed_target),
+    )
+    assert result.status == expected_status
+
+
 def test_ambiguous_start_menu_match(tmp_path, monkeypatch):
     programs = tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
     programs.mkdir(parents=True)
@@ -127,6 +177,40 @@ def test_ambiguous_start_menu_match(tmp_path, monkeypatch):
     )
     assert result.status == "FAILED"
     assert "edge" in result.message
+
+
+def test_shortcut_resolver_uses_fixed_command_and_caches(tmp_path, monkeypatch):
+    programs = tmp_path / "Programs"
+    programs.mkdir()
+    shortcut = programs / "a; b $(calc).lnk"
+    shortcut.write_bytes(b"shortcut")
+    target_root = tmp_path / "Windows"
+    target_root.mkdir()
+    target = target_root / "notepad.exe"
+    target.write_bytes(b"exe")
+    monkeypatch.setenv("WINDIR", str(target_root))
+    monkeypatch.setenv("ProgramFiles", str(tmp_path / "PF"))
+    monkeypatch.setenv("ProgramFiles(x86)", str(tmp_path / "PF86"))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, stdout=str(target), stderr="")
+
+    monkeypatch.setattr("tools.definitions.subprocess.run", fake_run)
+    roots = [programs]
+    assert resolve_lnk_target(str(shortcut), roots) == str(target.resolve())
+    assert resolve_lnk_target(str(shortcut), roots) == str(target.resolve())
+    assert len(calls) == 1
+    command, options = calls[0]
+    assert command[-2] == "-Command"
+    assert len(command) == 5
+    assert options["shell"] is False
+    assert options["creationflags"] == subprocess.CREATE_NO_WINDOW
+    assert options["env"]["BUDDY_LNK_PATH"] == str(shortcut.resolve())
+    assert "BUDDY_LNK_PATH" in command[-1]
+    assert "calc" not in command[-1]
 
 
 def test_dev_tool_absent(monkeypatch):
