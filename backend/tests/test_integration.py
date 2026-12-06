@@ -1,3 +1,4 @@
+import csv
 import os
 import shutil
 import subprocess
@@ -16,6 +17,17 @@ from tools.definitions import (
 
 
 pytestmark = pytest.mark.integration
+
+
+def process_ids(prefixes: tuple[str, ...]) -> set[str]:
+    rows = csv.reader(
+        subprocess.check_output(["tasklist", "/FO", "CSV", "/NH"], text=True).splitlines()
+    )
+    return {
+        row[1]
+        for row in rows
+        if len(row) > 1 and row[0].casefold().startswith(prefixes)
+    }
 
 
 @pytest.mark.skipif(os.environ.get("RUN_INTEGRATION") != "1", reason="set RUN_INTEGRATION=1")
@@ -78,8 +90,10 @@ def test_real_special_name_shortcut_resolves_without_launching(tmp_path):
         env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
+    launched_before = process_ids(("calc", "calculator"))
     assert resolve_lnk_target(str(shortcut), [shortcut_dir]) == str(notepad.resolve())
     assert notepad.exists()
+    assert process_ids(("calc", "calculator")) == launched_before
 
 
 @pytest.mark.skipif(os.environ.get("RUN_INTEGRATION") != "1", reason="set RUN_INTEGRATION=1")
