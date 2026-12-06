@@ -563,9 +563,9 @@
           ]
         ],
         "text": "",
-        "seconds": 13.0,
-        "prompt_eval_count": 593,
-        "prompt_eval_duration": 10668837000,
+        "seconds": 12.672,
+        "prompt_eval_count": null,
+        "prompt_eval_duration": null,
         "timed_out": false,
         "error": null
       },
