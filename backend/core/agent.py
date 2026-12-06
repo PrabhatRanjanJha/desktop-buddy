@@ -94,6 +94,9 @@ class Agent:
         self.state = StateMachine()
 
     async def emit_state(self, state: AgentState) -> None:
+        if self.state.state == state:
+            await self.send(AgentStateMessage(state=state.value))
+            return
         self.state.transition(state)
         await self.send(AgentStateMessage(state=state.value))
 

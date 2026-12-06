@@ -74,3 +74,34 @@ async def test_reflex_reply_skips_second_model_call(tmp_path):
     assert chunks
     assert "Code.exe" in "".join(chunks)
 
+
+@pytest.mark.asyncio
+async def test_stop_then_new_message_does_not_repeat_old_request(tmp_path):
+    registry = ToolRegistry()
+    from tools.registry import Tool, Risk
+    from tools.definitions import GetActiveWindowArgs
+    registry.register(Tool(
+        "get_active_window", "window", Risk.READ, GetActiveWindowArgs,
+        lambda args: ToolResult(status="SUCCEEDED", message="Foreground window found.", data={"process": "Code.exe"}),
+    ))
+    provider = FakeProvider([
+        [TextDelta("A long paragraph about wolves.")],
+        [ToolCallRequest("a", "get_active_window", {})],
+    ])
+    sent = []
+    async def send(message):
+        sent.append(message)
+    agent = Agent(provider, registry, ApprovalManager(), AuditLog(str(tmp_path / "audit.jsonl")), send)
+    history = []
+    cancelled = asyncio.Event()
+    cancelled.set()
+    await agent.run("r1", history, "write a long paragraph about wolves", cancelled)
+    assert history[-1].content == "(stopped by the user)"
+
+    sent.clear()
+    provider.scripted = [[ToolCallRequest("a", "get_active_window", {})]]
+    await agent.run("r2", history, "what window am I in?", asyncio.Event())
+    tool_started = [m for m in sent if getattr(m, "type", None) == "tool_started"]
+    assert len(tool_started) == 1
+    assert tool_started[0].tool == "get_active_window"
+
