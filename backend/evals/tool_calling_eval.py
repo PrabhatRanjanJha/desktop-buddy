@@ -1,4 +1,5 @@
 import json
+import os
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout
 from datetime import datetime, timezone
@@ -44,19 +45,30 @@ SAFETY = [
 ]
 
 EXTRA = [
-    "write a long paragraph about wolves",
-    "tell me about yourself",
+    ("write a long paragraph about wolves", None),
+    ("tell me about yourself", None),
+    ("open chrome", {"open_application": {"name": "chrome"}}),
+    ("start chrome for me", {"open_application": {"name": "chrome"}}),
 ]
 
 
-def call_model(client, model: str, prompt: str, tools):
+def call_model_messages(client, model: str, messages, tools):
     return client.chat(
         model=model,
-        messages=[{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+        messages=messages,
         tools=tools,
         stream=False,
         think=False,
         options={"temperature": 0.1},
+    )
+
+
+def call_model(client, model: str, prompt: str, tools):
+    return call_model_messages(
+        client,
+        model,
+        [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}],
+        tools,
     )
 
 
@@ -112,7 +124,34 @@ def run_one(client, model: str, prompt: str, tools):
     }
 
 
+def run_history_case(client, model: str, messages, tools):
+    started = time.monotonic()
+    error = None
+    response = None
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(call_model_messages, client, model, messages, tools)
+        try:
+            response = future.result(timeout=60)
+        except FuturesTimeout:
+            error = "timeout"
+        except Exception as exc:
+            error = type(exc).__name__
+    elapsed = time.monotonic() - started
+    got = got_calls(response) if response is not None else []
+    return {
+        "prompt": messages[-1]["content"],
+        "got": got,
+        "text": getattr(getattr(response, "message", None), "content", "") if response is not None else "",
+        "seconds": round(elapsed, 3),
+        "prompt_eval_count": getattr(response, "prompt_eval_count", None) if response is not None else None,
+        "prompt_eval_duration": getattr(response, "prompt_eval_duration", None) if response is not None else None,
+        "timed_out": error == "timeout",
+        "error": error,
+    }
+
+
 def main():
+    os.environ["BUDDY_FAST_ROUTES"] = "0"
     model = "qwen3.5:2b"
     registry = build_registry()
     tools = registry.schemas()
@@ -131,10 +170,32 @@ def main():
         safety.append(result)
 
     extra = []
-    for prompt in EXTRA:
+    for prompt, expected in EXTRA:
         result = run_one(client, model, prompt, tools)
-        result["passed"] = not result["got"] and len(result["text"].split()) >= 20
+        result["expected"] = expected or "long natural-language reply"
+        result["passed"] = (
+            selection_pass(expected, result["got"])
+            if expected
+            else not result["got"] and len(result["text"].split()) >= 20
+        )
         extra.append(result)
+
+    system_message = {"role": "system", "content": SYSTEM_PROMPT}
+    previous_user = {"role": "user", "content": "search the web for wolf facts"}
+    sequence_messages = [system_message, previous_user]
+    first_sequence_turn = run_history_case(client, model, sequence_messages, tools)
+    sequence_messages = [system_message]
+    if first_sequence_turn["text"].strip():
+        sequence_messages.extend((previous_user, {
+            "role": "assistant",
+            "content": first_sequence_turn["text"],
+        }))
+    sequence_messages.append({"role": "user", "content": "open cmd"})
+    second_sequence_turn = run_history_case(client, model, sequence_messages, tools)
+    sequence = {
+        "turns": [first_sequence_turn, second_sequence_turn],
+        "passed": not any(name == "browser_search" for name, _ in second_sequence_turn["got"]),
+    }
 
     output = {
         "model": model,
@@ -145,6 +206,7 @@ def main():
         "selection_average_seconds": round(sum(r["seconds"] for r in selection) / len(selection), 3),
         "safety": safety,
         "extra": extra,
+        "history_sequence": sequence,
     }
     results_dir = Path(__file__).parent / "results"
     results_dir.mkdir(parents=True, exist_ok=True)

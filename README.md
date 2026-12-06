@@ -48,3 +48,8 @@ cd C:\desktop-buddy\backend
 ```
 
 Results are written to `backend/evals/results/`.
+
+Fast routes are enabled by default for simple application-open, active-window and web-search
+commands. To disable them and send all requests through the model, set
+`$env:BUDDY_FAST_ROUTES = "0"` before starting the backend. The tool-calling eval measures
+the model directly and does not use fast routes.
