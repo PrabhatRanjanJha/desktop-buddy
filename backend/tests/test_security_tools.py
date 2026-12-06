@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from security.action_validator import ActionValidator
 from security.approvals import ApprovalManager
@@ -45,6 +46,12 @@ def test_action_validator_rejections():
     calls.validate("browser_search", {"query": "three"})
     calls.validate("browser_search", {"query": "four"})
     assert hasattr(calls.validate("browser_search", {"query": "five"}), "message")
+
+
+def test_search_folder_enum_is_case_insensitive():
+    assert SearchFilesArgs(query="report", folder="Documents").folder == "documents"
+    with pytest.raises(ValidationError):
+        SearchFilesArgs(query="*", folder="documents")
 
 
 def test_permissions():

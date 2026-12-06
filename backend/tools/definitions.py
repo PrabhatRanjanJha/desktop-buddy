@@ -53,6 +53,7 @@ class SearchFilesArgs(BaseModel):
     @field_validator("folder")
     @classmethod
     def validate_folder(cls, value: str) -> str:
+        value = value.casefold()
         if value not in {"downloads", "documents", "desktop", "anywhere"}:
             raise ValueError("folder must be downloads, documents, desktop, or anywhere")
         return value
@@ -490,7 +491,7 @@ def build_registry() -> ToolRegistry:
     ))
     registry.register(Tool(
         name="open_application",
-        description="Open a safe Windows application.",
+        description="Open an application or regular program, including a web browser.",
         risk=Risk.LOW,
         parameters=OpenApplicationArgs,
         handler=open_application_handler,

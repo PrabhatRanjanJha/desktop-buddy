@@ -38,7 +38,14 @@ class ReadyMessage(BaseModel):
 class ChatChunk(BaseModel):
     type: Literal["chat_chunk"] = "chat_chunk"
     id: str
+    segment_id: str
     text: str
+
+
+class TextDiscardMessage(BaseModel):
+    type: Literal["text_discard"] = "text_discard"
+    id: str
+    segment_id: str
 
 
 class ChatDone(BaseModel):

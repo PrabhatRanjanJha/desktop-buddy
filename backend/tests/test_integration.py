@@ -90,10 +90,10 @@ def test_real_special_name_shortcut_resolves_without_launching(tmp_path):
         env=env,
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
-    launched_before = process_ids(("calc", "calculator"))
+    launched_before = process_ids(("calc", "calculator", "notepad"))
     assert resolve_lnk_target(str(shortcut), [shortcut_dir]) == str(notepad.resolve())
     assert notepad.exists()
-    assert process_ids(("calc", "calculator")) == launched_before
+    assert process_ids(("calc", "calculator", "notepad")) == launched_before
 
 
 @pytest.mark.skipif(os.environ.get("RUN_INTEGRATION") != "1", reason="set RUN_INTEGRATION=1")

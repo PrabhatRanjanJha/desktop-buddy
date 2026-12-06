@@ -102,10 +102,7 @@ async def run_chat(
         lambda message: ws.send_text(message.model_dump_json()),
     )
     try:
-        conversation = await agent.run(msg.id, history, msg.text, cancelled)
-        if conversation:
-            del history[:]
-            history.extend(conversation[-MAX_STORED_MESSAGES:])
+        await agent.run(msg.id, history, msg.text, cancelled)
     except asyncio.CancelledError:
         cancelled.set()
         approvals.deny_all()
@@ -137,6 +134,7 @@ async def run_dev_approval(ws: WebSocket, msg: ChatMessage, cancelled: asyncio.E
     except asyncio.TimeoutError:
         approved = False
     if cancelled.is_set():
+        await ws.send_text(AgentStateMessage(state="IDLE").model_dump_json())
         return
     await ws.send_text(ToolFinishedMessage(
         id=msg.id,
@@ -203,11 +201,12 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 active_request_id = msg.id
                 chat_task = asyncio.create_task(run_chat(ws, history, msg, cancelled))
             elif isinstance(msg, CancelMessage):
-                cancelled.set()
-                approvals.deny_all()
-                if chat_task is not None and not chat_task.done():
+                was_running = chat_task is not None and not chat_task.done()
+                if was_running:
+                    cancelled.set()
+                    approvals.deny_all()
                     await asyncio.gather(chat_task, return_exceptions=True)
-                if active_request_id is not None:
+                if was_running and active_request_id is not None:
                     await ws.send_text(ChatCancelledMessage(id=active_request_id).model_dump_json())
                     active_request_id = None
             elif isinstance(msg, ApprovalResponseMessage):
