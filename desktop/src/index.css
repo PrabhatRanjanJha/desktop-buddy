@@ -176,6 +176,10 @@ html, body, #root {
 .chat-msg-tool {
   align-self: stretch;
   max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   border-left: 3px solid #8a8a8a;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.06);
@@ -183,11 +187,26 @@ html, body, #root {
   font-size: 12px;
 }
 
+.tool-status-badge {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  padding: 2px 7px;
+  background: #454545;
+  color: #eee;
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
 .tool-succeeded { border-left-color: #3ddc84; }
 .tool-not-verified { border-left-color: #e0b341; }
 .tool-failed { border-left-color: #e5484d; }
 .tool-denied { border-left-color: #b07cff; }
 .tool-invalid { border-left-color: #b07cff; }
+.tool-succeeded .tool-status-badge { background: #195b39; }
+.tool-not-verified .tool-status-badge { background: #6a5115; }
+.tool-failed .tool-status-badge { background: #682b2e; }
+.tool-denied .tool-status-badge,
+.tool-invalid .tool-status-badge { background: #4a3463; }
 
 .approval-card {
   padding: 8px;

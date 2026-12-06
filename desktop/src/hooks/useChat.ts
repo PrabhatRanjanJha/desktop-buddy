@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useAgentConnection } from './useAgentConnection'
 import type { ConnectionStatus, ServerMessage } from '../services/websocket'
-import { appendTimelineEvent } from '../lib/chatTimeline'
+import { appendTimelineEvent, discardTextSegment } from '../lib/chatTimeline'
 import type { TimelineEvent } from '../lib/chatTimeline'
 
 export type ChatMessage = {
@@ -49,7 +49,11 @@ export function useChat() {
       const current = active.current
       if (m.type === 'chat_chunk') {
         if (!current || m.id !== current.requestId) return
-        append({ type: 'text-chunk', id: nextId.current++, requestId: m.id, text: m.text })
+        append({ type: 'text-chunk', id: nextId.current++, requestId: m.id, segmentId: m.segment_id, text: m.text })
+      } else if (m.type === 'text_discard') {
+        if (current && m.id === current.requestId) {
+          setTimeline((items) => discardTextSegment(items, m.segment_id))
+        }
       } else if (m.type === 'chat_done') {
         if (current && m.id === current.requestId) finish()
       } else if (m.type === 'chat_cancelled') {
@@ -60,9 +64,9 @@ export function useChat() {
       } else if (m.type === 'agent_state') {
         setAgentState(m.state)
       } else if (m.type === 'tool_started') {
-        append({ type: 'tool', id: nextId.current++, text: `${m.summary}...` })
+        append({ type: 'tool', id: nextId.current++, callId: m.call_id, text: `${m.summary}...` })
       } else if (m.type === 'tool_finished') {
-        append({ type: 'tool', id: nextId.current++, text: m.summary, status: m.status })
+        append({ type: 'tool', id: nextId.current++, callId: m.call_id, text: m.summary, status: m.status })
       } else if (m.type === 'approval_request') {
         approvalClicked.current = false
         const request: ApprovalRequest = {

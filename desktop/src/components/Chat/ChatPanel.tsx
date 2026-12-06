@@ -10,6 +10,14 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
   disconnected: 'Offline',
 }
 
+const TOOL_STATUS_LABEL: Record<NonNullable<Extract<TimelineEvent, { type: 'tool' }>['status']>, string> = {
+  SUCCEEDED: 'verified',
+  NOT_VERIFIED: 'not verified',
+  FAILED: 'failed',
+  DENIED: 'denied',
+  INVALID: 'invalid',
+}
+
 type Props = {
   timeline: TimelineEvent[]
   status: ConnectionStatus
@@ -110,7 +118,12 @@ export default function ChatPanel({
             : ''
           return (
             <div key={item.id} className={`chat-msg chat-msg-${role}${statusClass}`}>
-              {'text' in item ? item.text || '...' : ''}
+              {item.type === 'tool' ? (
+                <>
+                  <span>{item.text || '...'}</span>
+                  {item.status && <span className="tool-status-badge">{TOOL_STATUS_LABEL[item.status]}</span>}
+                </>
+              ) : 'text' in item ? item.text || '...' : ''}
             </div>
           )
         })}

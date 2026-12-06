@@ -2,7 +2,8 @@ export type ConnectionStatus = 'connecting' | 'connected' | 'disconnected'
 
 export type ServerMessage =
   | { type: 'ready'; version: string }
-  | { type: 'chat_chunk'; id: string; text: string }
+  | { type: 'chat_chunk'; id: string; segment_id: string; text: string }
+  | { type: 'text_discard'; id: string; segment_id: string }
   | { type: 'chat_done'; id: string }
   | { type: 'chat_cancelled'; id: string }
   | { type: 'agent_state'; state: 'IDLE' | 'THINKING' | 'EXECUTING' | 'WAITING_APPROVAL' | 'ERROR' }
