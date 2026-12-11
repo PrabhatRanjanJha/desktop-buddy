@@ -10,6 +10,7 @@ from pathlib import Path
 from urllib.parse import quote_plus
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from tools.app_matching import canonical_name, find_matches, is_denied, suggest
 
 from tools.registry import Risk, Tool, ToolRegistry
 from tools.results import ToolResult
@@ -376,7 +377,7 @@ def open_application_handler(
     lnk_resolver=None,
 ) -> ToolResult:
     requested = normalized_app_name(args.name)
-    if is_denied_requested_name(args.name):
+    if is_denied_requested_name(args.name) or is_denied(args.name):
         return ToolResult(status="DENIED", message="That application is not allowed.")
 
     aliases = {
@@ -385,7 +386,7 @@ def open_application_handler(
         "paint": r"C:\Windows\System32\mspaint.exe",
         "file explorer": r"C:\Windows\explorer.exe",
     }
-    target: str | None = aliases.get(requested)
+    target: str | None = aliases.get(canonical_name(args.name)) or aliases.get(requested)
 
     config_path = Path(__file__).resolve().parents[1] / "data" / "applications.json"
     if target is None and config_path.exists():
@@ -401,23 +402,24 @@ def open_application_handler(
         if start_menu_lookup is None
         else start_menu_lookup
     )
+    shortcuts: dict[str, str] = {}
     if target is None and lookup_enabled:
-        candidates: list[str] = []
-        roots = start_menu_program_roots()
-        for base in roots:
+        for base in start_menu_program_roots():
             for path in base.rglob("*.lnk"):
-                stem = normalized_app_name(path.stem)
-                if stem == requested or stem.startswith(requested):
-                    candidates.append(str(path))
-        unique = list(dict.fromkeys(candidates))
-        if len(unique) == 1:
-            target = unique[0]
-        elif len(unique) > 1:
-            names = ", ".join(Path(p).stem for p in unique[:8])
-            return ToolResult(status="FAILED", message=f"Multiple matches: {names}")
+                shortcuts.setdefault(path.stem, str(path))
+        matches = find_matches(args.name, list(shortcuts))
+        if len(matches) == 1:
+            target = shortcuts[matches[0]]
+        elif len(matches) > 1:
+            return ToolResult(status="FAILED", message="Multiple matches: " + ", ".join(matches[:8]))
 
     if target is None:
-        return ToolResult(status="FAILED", message=f"No application found named {args.name}.")
+        hint = suggest(args.name, list(aliases) + list(shortcuts))
+        return ToolResult(
+            status="FAILED",
+            message=f"No application found named {args.name}.",
+            data={"suggestion": hint} if hint else None,
+        )
 
     if target.lower().endswith(".lnk"):
         resolver = lnk_resolver or resolve_lnk_target

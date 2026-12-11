@@ -1,12 +1,14 @@
 import asyncio
+import httpx
 import json
 import logging
 import os
 import re
 import time
 
-from ai.prompts import SYSTEM_PROMPT
+from ai.prompts import CHAT_PROMPT, SYSTEM_PROMPT
 from ai.provider import LLMMessage, LLMProvider, TextDelta, ToolCallRequest
+from core.command_parser import ClauseKind, clause_to_call, parse_message
 from core.state_machine import AgentState, StateMachine
 from protocol import (
     AgentStateMessage,
@@ -27,6 +29,7 @@ from tools.results import ToolResult
 
 MAX_STEPS = 4
 MAX_HISTORY_MESSAGES = 4
+MAX_CHAT_HISTORY_MESSAGES = 6
 log = logging.getLogger("buddy")
 _FAST_OPEN = re.compile(r"^(?:open|launch|start)\s+(.+?)[.!]?$", re.IGNORECASE)
 _FAST_WEB = re.compile(r"^search the web for\s+(.+)[.!]?$", re.IGNORECASE)
@@ -35,6 +38,8 @@ _OPEN_STOPWORDS = {
     "it", "that", "this", "them", "they", "those", "these", "something",
     "anything", "nothing", "one", "someone", "somebody", "there",
 }
+_YES = re.compile(r"^(?:yes|yeah|yep|yup|y|sure|ok|okay|do it|go ahead)[.! ]*$", re.IGNORECASE)
+_DID_YOU_MEAN = re.compile(r"Did you mean ([^?]+)\?\s*$")
 _TOOL_LINE = re.compile(
     r"(?im)^\s*(?:"
     r"\[(?:open_application|browser_search|search_files|get_active_window)\b[^\r\n]*\]"
@@ -133,12 +138,28 @@ def tool_finished_line(tool_name: str, args: dict, result: ToolResult) -> str:
 
 
 def friendly_result(tool_name: str, args: dict, result: ToolResult) -> str:
+    name = str(args.get("name") or args.get("query") or "that")
+    message = (result.message or "").strip()
     if result.status == "DENIED":
+        if tool_name == "open_application":
+            return f"I can't open {name}; it's not allowed."
         return "I can't do that action."
     if result.status == "INVALID":
         return "I couldn't safely complete that request."
     if result.status == "FAILED":
-        return "I couldn't complete that action."
+        if message.startswith("No application found"):
+            hint = (result.data or {}).get("suggestion")
+            base = f"I couldn't find an app called {name}."
+            return f"{base} Did you mean {hint}?" if hint else base
+        if message.startswith("Multiple matches:"):
+            return f"'{name}' matches several apps: {message.split(':', 1)[1].strip()}. Which one?"
+        return message[:160] if message else "I couldn't complete that action."
+    if result.status == "NOT_VERIFIED":
+        if tool_name == "open_application":
+            return f"I launched {name}, but couldn't confirm it opened."
+        if tool_name == "browser_search":
+            return "I opened the search, but I can't confirm the page loaded."
+        return "I couldn't confirm that finished."
     if tool_name == "get_active_window":
         data = result.data or {}
         process, title = data.get("process", "unknown process"), data.get("title", "")
@@ -150,6 +171,15 @@ def friendly_result(tool_name: str, args: dict, result: ToolResult) -> str:
         return "Matches: " + ", ".join(str(item["name"]) for item in results[:3]) + "."
     return ""
 
+
+async def _close_stream(stream) -> None:
+    """Closes the model stream so Ollama stops generating when we stop listening."""
+    close = getattr(stream, "aclose", None)
+    if close is not None:
+        try:
+            await close()
+        except Exception:
+            pass
 
 class Agent:
     def __init__(
@@ -194,7 +224,7 @@ class Agent:
         history: list[LLMMessage],
         user_text: str,
         executed: list[tuple[str, dict, ToolResult]],
-        cancelled: bool,
+        cancelled: asyncio.Event,
     ) -> None:
         if cancelled.is_set():
             await self._finish_turn(request_id, history, user_text, "", cancelled=True)
@@ -207,7 +237,214 @@ class Agent:
             await self.send(ChatChunk(id=request_id, segment_id=segment_id, text=reply))
         await self._finish_turn(request_id, history, user_text, reply)
 
+
+
+    @staticmethod
+    def _confirmed_text(history: list[LLMMessage], user_text: str) -> str:
+        """'yes' right after "Did you mean X?" means 'open X'. Anything else is unchanged."""
+        if _YES.match(user_text.strip()) and history and history[-1].role == "assistant":
+            match = _DID_YOU_MEAN.search(history[-1].content.strip())
+            if match:
+                return f"open {match.group(1).strip()}"
+        return user_text
+    # ------------------------------------------------------------------
+    # Entry point: code handles commands, the model only writes text.
+    # ------------------------------------------------------------------
     async def run(
+        self,
+        request_id: str,
+        history: list[LLMMessage],
+        user_text: str,
+        cancelled: asyncio.Event,
+    ) -> list[LLMMessage]:
+        if os.environ.get("BUDDY_FAST_ROUTES", "1") == "1":
+            plan = parse_message(self._confirmed_text(history, user_text))
+            only_text = len(plan.clauses) == 1 and plan.clauses[0].kind is ClauseKind.TEXT
+            # Model-driven tool use is opt-in (BUDDY_MODEL_TOOLS=1) and only for plain text.
+            if not (only_text and os.environ.get("BUDDY_MODEL_TOOLS") == "1"):
+                return await self._run_plan(request_id, history, user_text, plan, cancelled)
+        return await self._run_model_tools(request_id, history, user_text, cancelled)
+
+    async def _run_plan(
+        self,
+        request_id: str,
+        history: list[LLMMessage],
+        user_text: str,
+        plan,
+        cancelled: asyncio.Event,
+    ) -> list[LLMMessage]:
+        total_started = time.monotonic()
+        history[:] = sanitized_history(history)
+        validator = ActionValidator(self.registry)  # one per message: keeps the repeat-call guard
+        replies: list[str] = []
+        statuses: list[str] = []
+
+        async def say(segment: str, text: str) -> None:
+            await self.send(ChatChunk(id=request_id, segment_id=f"{request_id}-{segment}", text=text))
+            replies.append(text)
+
+        try:
+            await self.emit_state(AgentState.THINKING)
+            for index, clause in enumerate(plan.clauses):
+                if cancelled.is_set():
+                    break
+                call = clause_to_call(clause)
+                if call is not None:
+                    name, arguments = call
+                    executed = await self._execute_call(
+                        validator, request_id, index, name, arguments, cancelled
+                    )
+                    statuses.append(executed[2].status)
+                    text = friendly_result(*executed)
+                    if text and not cancelled.is_set():
+                        await say(f"note-{index}", text)
+                elif clause.kind in (ClauseKind.REFUSE, ClauseKind.CLARIFY):
+                    await say(f"note-{index}", clause.note)
+                else:
+                    try:
+                        text = await self._chat_reply(request_id, index, history, clause.text, cancelled)
+                    except asyncio.CancelledError:
+                        raise
+                    except (ConnectionError, httpx.ConnectError):
+                        log.warning("Ollama is not reachable")
+                        await say(f"note-{index}", "I can't reach Ollama. Is the Ollama app running?")
+                        text = ""
+                    except Exception:
+                        log.exception("Chat reply failed")
+                        await say(f"note-{index}", "I couldn't write that part just now.")
+                        text = ""
+                    if text:
+                        replies.append(text)
+
+            if cancelled.is_set():
+                await self._finish_turn(request_id, history, user_text, "", cancelled=True)
+                return []
+
+            if plan.truncated:
+                await say("note-limit", "I only did the first 8 things in that message.")
+            if not replies and statuses and all(s == "SUCCEEDED" for s in statuses):
+                await say("note-done", "Done.")
+            await self._finish_turn(request_id, history, user_text, " ".join(replies))
+            return []
+        except asyncio.CancelledError:
+            self.approvals.deny_all()
+            await self._finish_turn(request_id, history, user_text, "", cancelled=True)
+            raise
+        except Exception:
+            log.exception("Agent plan failed")
+            await self.emit_state(AgentState.ERROR)
+            await self.emit_state(AgentState.IDLE)
+            raise
+        finally:
+            log.info("total %.3f", time.monotonic() - total_started)
+
+    async def _execute_call(
+        self,
+        validator: ActionValidator,
+        request_id: str,
+        index: int,
+        name: str,
+        arguments: dict,
+        cancelled: asyncio.Event,
+    ) -> tuple[str, dict, ToolResult]:
+        """Validate, permission-check, run, audit and report one tool call."""
+        call_id = f"{request_id}-plan-{index}"
+        validated = validator.validate(name, arguments)
+        if isinstance(validated, Rejection):
+            log.debug("Rejected tool proposal: %s", validated.message)
+            result = ToolResult(status="INVALID", message="Invalid tool request.")
+            self.audit.record(
+                request_id=request_id, tool=name[:80],
+                args_summary="[redacted invalid arguments]",
+                risk="UNKNOWN", decision="REJECTED", status="INVALID",
+            )
+            await self.send(ToolFinishedMessage(
+                id=request_id, call_id=call_id, tool=name, status="INVALID",
+                summary=tool_finished_line(name, {}, result),
+            ))
+            return name, {}, result
+
+        tool = self.registry.get(validated.tool_name)
+        if tool is None:
+            return name, {}, ToolResult(status="INVALID", message="Unknown tool.")
+
+        args = validated.args.model_dump()
+        action_text = tool_action(validated.tool_name, args)
+        decision = permission_decision(tool.risk)
+        future = None
+        if decision == Decision.ASK:
+            call_id, future = self.approvals.create(action_text)
+            await self.emit_state(AgentState.WAITING_APPROVAL)
+            await self.send(ApprovalRequestMessage(
+                id=request_id, call_id=call_id, tool=validated.tool_name,
+                description=action_text, expires_in_s=60,
+            ))
+        await self.send(ToolStartedMessage(
+            id=request_id, call_id=call_id, tool=validated.tool_name, summary=action_text,
+        ))
+
+        if future is not None:
+            try:
+                approved = await asyncio.wait_for(future, timeout=60)
+            except asyncio.TimeoutError:
+                approved = False
+            if not approved or cancelled.is_set():
+                result = ToolResult(status="DENIED", message="Action denied.")
+            else:
+                await self.emit_state(AgentState.EXECUTING)
+                result = await self.registry.execute(tool, validated.args)
+        else:
+            await self.emit_state(AgentState.EXECUTING)
+            result = await self.registry.execute(tool, validated.args)
+
+        self.audit.record(
+            request_id=request_id, tool=validated.tool_name,
+            args_summary=validated.args_summary, risk=tool.risk.value,
+            decision=decision.value, status=result.status,
+        )
+        await self.send(ToolFinishedMessage(
+            id=request_id, call_id=call_id, tool=validated.tool_name,
+            status=result.status,
+            summary=tool_finished_line(validated.tool_name, args, result),
+        ))
+        await self.emit_state(AgentState.THINKING)
+        return validated.tool_name, args, result
+
+    async def _chat_reply(
+        self,
+        request_id: str,
+        index: int,
+        history: list[LLMMessage],
+        text: str,
+        cancelled: asyncio.Event,
+    ) -> str:
+        """Plain chat: no tools, short prompt, recent plain history."""
+        segment_id = f"{request_id}-text-{index}"
+        conversation = [
+            LLMMessage("system", CHAT_PROMPT),
+            *history[-MAX_CHAT_HISTORY_MESSAGES:],
+            LLMMessage("user", text),
+        ]
+        parts: list[str] = []
+        started = time.monotonic()
+        stream = self.provider.stream_agent_events(conversation, [])
+        try:
+            async for event in stream:
+                if cancelled.is_set():
+                    break
+                if isinstance(event, TextDelta):
+                    parts.append(event.text)
+                    await self.send(ChatChunk(id=request_id, segment_id=segment_id, text=event.text))
+        finally:
+            await _close_stream(stream)  # tells Ollama to stop generating
+        log.info("chat reply %.3f", time.monotonic() - started)
+        return "".join(parts)
+
+    # ------------------------------------------------------------------
+    # The old model-driven tool loop (only used with BUDDY_MODEL_TOOLS=1
+    # or BUDDY_FAST_ROUTES=0). Unchanged except for its name.
+    # ------------------------------------------------------------------
+    async def _run_model_tools(
         self,
         request_id: str,
         history: list[LLMMessage],

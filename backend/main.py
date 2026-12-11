@@ -201,12 +201,12 @@ async def ws_endpoint(ws: WebSocket) -> None:
                 active_request_id = msg.id
                 chat_task = asyncio.create_task(run_chat(ws, history, msg, cancelled))
             elif isinstance(msg, CancelMessage):
-                was_running = chat_task is not None and not chat_task.done()
-                if was_running:
+                if chat_task is not None and not chat_task.done():
                     cancelled.set()
                     approvals.deny_all()
+                    chat_task.cancel()  # stops the model stream immediately
                     await asyncio.gather(chat_task, return_exceptions=True)
-                if was_running and active_request_id is not None:
+                if active_request_id is not None:
                     await ws.send_text(ChatCancelledMessage(id=active_request_id).model_dump_json())
                     active_request_id = None
             elif isinstance(msg, ApprovalResponseMessage):
